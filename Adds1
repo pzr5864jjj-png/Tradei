@@ -1,0 +1,294 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import streamlit as st
+import yfinance as yf
+
+MEMORY_FILE = Path("gold_memory_5m_15m.json")
+
+
+def render_top_right_brand(brand_name: str = "TradesByJul102") -> None:
+    """Zeigt den Namen oben rechts auf der Hauptseite an."""
+    st.markdown(
+        f"""
+        <style>
+        .tradesbyjul-top-right {{
+            position: fixed;
+            top: 3.2rem;
+            right: 1.5rem;
+            z-index: 9999;
+            background: rgba(20, 24, 33, 0.90);
+            color: #ffffff;
+            padding: 0.35rem 0.75rem;
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 0.9rem;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+        }}
+        </style>
+        <div class="tradesbyjul-top-right">{brand_name}</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def load_memory() -> dict:
+    """Lädt gespeicherte Gold-Bewegungen und frühere Analysen."""
+    if not MEMORY_FILE.exists():
+        return {"history": [], "last_analysis": None}
+    try:
+        data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"history": [], "last_analysis": None}
+        data.setdefault("history", [])
+        data.setdefault("last_analysis", None)
+        return data
+    except Exception:
+        return {"history": [], "last_analysis": None}
+
+
+def save_memory(data: dict) -> None:
+    """Speichert den aktuellen Speicherstand dauerhaft."""
+    MEMORY_FILE.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def fetch_gold_data(interval: str = "5m", period: str = "5d") -> pd.DataFrame:
+    """Lädt Gold-Daten (XAU/USD bzw. GC=F als Fallback) für 5m oder 15m."""
+    safe_interval = interval if interval in ("5m", "15m") else "5m"
+    for symbol in ("XAUUSD=X", "GC=F"):
+        try:
+            df = yf.download(
+                symbol,
+                interval=safe_interval,
+                period=period,
+                progress=False,
+                auto_adjust=False,
+            )
+            if df is not None and not df.empty:
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+                if "Close" in df.columns:
+                    df = df.dropna(subset=["Close"]).copy()
+                    if not df.empty:
+                        return df
+        except Exception:
+            continue
+    return pd.DataFrame()
+
+
+def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    """Berechnet EMA9, EMA21 und RSI14 für die Intraday-Analyse."""
+    out = df.copy()
+    out["ema_9"] = out["Close"].ewm(span=9, adjust=False).mean()
+    out["ema_21"] = out["Close"].ewm(span=21, adjust=False).mean()
+
+    delta = out["Close"].diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    rs = gain / loss.replace(0, np.nan)
+    out["rsi_14"] = 100.0 - (100.0 / (1.0 + rs))
+    return out
+
+
+def analyze_gold_with_memory(primary_interval: str = "5m") -> dict:
+    """Analysiert 5m/15m, merkt sich neue Bewegungen und bezieht sie in die nächste Analyse ein."""
+    primary = primary_interval if primary_interval in ("5m", "15m") else "5m"
+    secondary = "15m" if primary == "5m" else "5m"
+
+    mem = load_memory()
+    history = mem.get("history", [])
+
+    df_primary = fetch_gold_data(interval=primary, period="5d")
+    df_secondary = fetch_gold_data(interval=secondary, period="5d")
+
+    if df_primary.empty:
+        return {
+            "error": "Aktuell konnten keine 5m/15m-Golddaten geladen werden.",
+            "memory_count": len(history),
+            "df_primary": pd.DataFrame(),
+            "df_secondary": df_secondary,
+        }
+
+    df_primary = add_indicators(df_primary)
+    last_row = df_primary.iloc[-1]
+    prev_row = df_primary.iloc[-2] if len(df_primary) > 1 else last_row
+
+    ts_now = str(df_primary.index[-1])
+    close_now = float(last_row["Close"])
+    close_prev = float(prev_row["Close"])
+    pct_move = ((close_now - close_prev) / close_prev) * 100.0 if close_prev else 0.0
+    rsi_now = float(last_row["rsi_14"]) if pd.notna(last_row["rsi_14"]) else 50.0
+    trend = "BULLISH" if float(last_row["ema_9"]) >= float(last_row["ema_21"]) else "BEARISH"
+
+    # Neue Bewegung im Gedächtnis speichern
+    seen_ts = {item.get("timestamp") for item in history}
+    new_saved = False
+    if ts_now not in seen_ts:
+        history.append({
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "interval": primary,
+            "timestamp": ts_now,
+            "close": round(close_now, 2),
+            "pct_move": round(pct_move, 4),
+            "rsi_14": round(rsi_now, 2),
+            "trend": trend,
+        })
+        history = history[-3000:]
+        mem["history"] = history
+        new_saved = True
+
+    # Vergangene Bewegungen mit gleicher Richtung (plus/minus) auswerten
+    past_only = history[:-1] if new_saved else history
+    similar_moves = [
+        item for item in past_only
+        if (item.get("pct_move", 0.0) >= 0) == (pct_move >= 0)
+    ]
+    avg_hist_move = (
+        float(np.mean([item.get("pct_move", 0.0) for item in similar_moves]))
+        if similar_moves
+        else 0.0
+    )
+    memory_bias = float(np.clip(avg_hist_move * 100.0, -25.0, 25.0))
+
+    # Gesamt-Score (-100 bis +100) inklusive Gedächtnis-Einfluss
+    score = 0.0
+    score += 35.0 if trend == "BULLISH" else -35.0
+    if rsi_now < 35.0:
+        score += 25.0
+    elif rsi_now > 65.0:
+        score -= 25.0
+    score += memory_bias
+    score = int(np.clip(round(score), -100, 100))
+
+    if score >= 25:
+        signal = "LONG / KAUFEN"
+    elif score <= -25:
+        signal = "SHORT / VERKAUFEN"
+    else:
+        signal = "NEUTRAL / WARTEN"
+
+    analysis = {
+        "primary_interval": primary,
+        "secondary_interval": secondary,
+        "timestamp": ts_now,
+        "close": round(close_now, 2),
+        "pct_move": round(pct_move, 4),
+        "rsi_14": round(rsi_now, 2),
+        "trend": trend,
+        "similar_moves_count": len(similar_moves),
+        "avg_hist_move_pct": round(avg_hist_move, 4),
+        "memory_bias": round(memory_bias, 2),
+        "score": score,
+        "signal": signal,
+        "memory_count": len(history),
+        "new_movement_saved": new_saved,
+    }
+
+    mem["last_analysis"] = analysis
+    save_memory(mem)
+
+    return {
+        **analysis,
+        "df_primary": df_primary,
+        "df_secondary": df_secondary,
+        "history": history,
+    }
+
+
+def render_safe_equity_chart(eq_values, risk_percent: float = 1.0) -> None:
+    """Sichere Darstellung der Entwicklung ohne ValueError bei leeren oder ungültigen Werten."""
+    try:
+        risk_val = float(risk_percent)
+    except (TypeError, ValueError):
+        risk_val = 1.0
+
+    if eq_values is None:
+        st.info("Keine Backtest-Verlaufsdaten vorhanden.")
+        return
+
+    arr = np.asarray(
+        eq_values.values if hasattr(eq_values, "values") else eq_values,
+        dtype=float,
+    ).ravel()
+    arr = arr[np.isfinite(arr)]
+
+    if arr.size == 0:
+        st.info("Keine gültigen Datenpunkte für den Chart vorhanden.")
+        return
+
+    series = pd.Series(
+        arr * 100.0 - 100.0,
+        name=f"Konto in % bei {risk_val:.1f} % Risiko",
+    )
+    st.line_chart(series)
+
+
+def main() -> None:
+    st.set_page_config(page_title="TradesByJul102 - Gold 5m/15m", layout="wide")
+    render_top_right_brand("TradesByJul102")
+
+    st.title("Gold-Markt Analyse (5m / 15m mit Gedächtnis)")
+
+    col_ctrl1, col_ctrl2 = st.columns([2, 1])
+    with col_ctrl1:
+        focus_tf = st.radio(
+            "Haupt-Chart Fokus (Intraday)",
+            options=["5m", "15m"],
+            index=0,
+            horizontal=True,
+        )
+    with col_ctrl2:
+        risk_percent = st.number_input(
+            "Risiko (%)",
+            min_value=0.1,
+            max_value=20.0,
+            value=1.0,
+            step=0.1,
+        )
+
+    result = analyze_gold_with_memory(primary_interval=focus_tf)
+
+    if "error" in result:
+        st.warning(result["error"])
+        st.caption(f"Gespeicherte Bewegungen im Gedächtnis: {result['memory_count']}")
+        return
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Signal", result["signal"])
+    m2.metric("Score (inkl. Gedächtnis)", f"{result['score']} / 100")
+    m3.metric("Letzter Kurs", f"{result['close']:.2f}", f"{result['pct_move']:+.4f}%")
+    m4.metric("Gemerkte Bewegungen", result["memory_count"])
+
+    st.caption(
+        f"Fokus: {result['primary_interval']} | Vergleich: {result['secondary_interval']} | "
+        f"Trend (EMA9/21): {result['trend']} | RSI(14): {result['rsi_14']:.1f} | "
+        f"Vergleichbare frühere Bewegungen: {result['similar_moves_count']} "
+        f"(Ø {result['avg_hist_move_pct']:+.4f}%, Bias: {result['memory_bias']:+.2f})"
+    )
+
+    st.subheader(f"Hauptchart ({result['primary_interval']})")
+    st.line_chart(result["df_primary"]["Close"].tail(150))
+
+    if not result["df_secondary"].empty:
+        with st.expander(f"Zweit-Chart ({result['secondary_interval']})"):
+            st.line_chart(result["df_secondary"]["Close"].tail(150))
+
+    with st.expander("Gespeicherte Bewegungen (Gedächtnis-Verlauf)"):
+        if result["history"]:
+            st.dataframe(pd.DataFrame(result["history"]).tail(30), use_container_width=True)
+        else:
+            st.write("Noch keine Einträge gespeichert.")
+
+    with st.expander("Verlauf / Beispiel-Kurve"):
+        sample_eq = result["df_primary"]["Close"].tail(50) / float(result["df_primary"]["Close"].tail(50).iloc[0])
+        render_safe_equity_chart(sample_eq, risk_percent=risk_percent)
+
+
+if __name__ == "__main__":
+    main()

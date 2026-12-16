@@ -149,6 +149,30 @@ def _yahoo(sym, period, interval):
         raise RuntimeError("yfinance fehlt. Installiere mit: pip install yfinance")
     return _clean(yf.download(sym, period=period, interval=interval, progress=False, auto_adjust=False))
 
+def _twelve(symbol, interval, n=500):
+    import requests
+    url = "https://api.twelvedata.com/time_series"
+    params = {
+        "symbol": symbol,
+        "interval": interval,
+        "outputsize": n,
+        "timezone": "UTC",
+        "apikey": st.secrets["TWELVE_DATA_KEY"],
+    }
+    antwort = requests.get(url, params=params, timeout=10).json()
+    if "values" not in antwort:
+        raise RuntimeError("Twelve Data Fehler: " + str(antwort.get("message", antwort)))
+    df = pd.DataFrame(antwort["values"])
+    df["time"] = pd.to_datetime(df["datetime"], utc=True)
+    df = df.set_index("time").sort_index()
+    for spalte in ["open", "high", "low", "close"]:
+        df[spalte] = df[spalte].astype(float)
+    df = df.rename(columns=str.title)
+    if "Volume" not in df.columns:
+        df["Volume"] = 0.0
+    df.index = df.index.tz_convert(TZ)
+    return df[["Open", "High", "Low", "Close", "Volume"]]
+
 
 def _mt5(tf_name, n, symbol, offset):
     try:

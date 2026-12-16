@@ -221,6 +221,8 @@ def load_intraday(source, entry_period, mt5_symbol, mt5_offset):
     if source == "mt5":
         return (_mt5("TIMEFRAME_M15", 4000, mt5_symbol, mt5_offset),
                 _mt5("TIMEFRAME_H1", 3000, mt5_symbol, mt5_offset), "MT5 " + mt5_symbol)
+          if source == "twelve":
+        return (_twelve("XAU/USD", "15min", 1000), _twelve("XAU/USD", "1h", 500), "XAU/USD live")
     last_err = None
     for sym in DEFAULTS["symbol_candidates"]:
         try:

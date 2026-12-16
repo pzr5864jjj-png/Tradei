@@ -1260,7 +1260,7 @@ Das ist keine Anlageberatung. Kein Signal ist eine Garantie, Handel mit Hebel ka
 
 def main():
     cfg = sidebar()
-    st.title("🥇 XAUUSD Signalscanner")
+    st.title(" XAUUSD Signalscanner byJul")
 
     ya, year_err = None, None
     with st.spinner("Lade die letzten 12 Monate ..."):

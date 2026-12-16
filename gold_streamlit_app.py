@@ -969,8 +969,9 @@ def sidebar():
     cfg = dict(DEFAULTS)
     with st.sidebar:
         st.header("⚙️ Einstellungen")
-        src = st.radio("Datenquelle", ["Yahoo (kostenlos)", "MetaTrader 5 (nur Windows)", "Demo (künstliche Daten)"])
-        cfg["source"] = "mt5" if src.startswith("Meta") else ("demo" if src.startswith("Demo") else "yahoo")
+        src = st.radio("Datenquelle", ["Twelve Data (live)", "Yahoo (kostenlos)", "MetaTrader 5 (nur Windows)", "Demo (künstliche Daten)"])
+        cfg["source"] = "twelve" if src.startswith("Twelve") else ("mt5" if src.startswith("Meta") else ("demo" if src.startswith("Demo") else "yahoo"))
+        
         cfg["auto"] = st.toggle("Automatisch aktualisieren", True)
         cfg["refresh"] = st.slider("Intervall in Sekunden", 15, 300, 60, 5)
 

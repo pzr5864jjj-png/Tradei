@@ -47,7 +47,7 @@ TZ = "Europe/Berlin"
 # FESTE EINSTELLUNGEN (die wichtigsten stellst du in der Seitenleiste ein)
 # =====================================================================
 DEFAULTS = {
-    "symbol_candidates": ["XAUUSD=X", "GC=F"],   # GC=F ist der Goldfuture als Ersatz
+    "symbol_candidates": ["XAU/USD", "XAUUSD=X", "GC=F"],   # XAU/USD für Twelve Data, GC=F ist der Goldfuture als Ersatz   # GC=F ist der Goldfuture als Ersatz
     "entry_interval": "15m",
     "entry_period": "30d",
     "trend_interval": "1h",

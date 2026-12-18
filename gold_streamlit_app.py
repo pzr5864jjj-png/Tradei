@@ -167,11 +167,11 @@ def _twelve(symbol, interval, n=500):
     df = df.set_index("time").sort_index()
     for spalte in ["open", "high", "low", "close"]:
         df[spalte] = df[spalte].astype(float)
-    df = df.rename(columns=str.title)
-    if "Volume" not in df.columns:
-        df["Volume"] = 0.0
+    
+    if "volume" not in df.columns:
+        df["volume"] = 0.0
     df.index = df.index.tz_convert(TZ)
-    return df[["Open", "High", "Low", "Close", "Volume"]]
+    return df[["open", "high", "low", "close", "volume"]]
 
 
 def _mt5(tf_name, n, symbol, offset):
